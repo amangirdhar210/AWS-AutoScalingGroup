@@ -1,0 +1,83 @@
+AWSTemplateFormatVersion: 2010-09-09
+Description: Auto scaling group using CFN template that scales up and down based on CPU Utilization
+
+Parameters:
+  VpcId:
+    Description: vpc id for this template
+    Type: AWS::EC2::VPC::Id
+    ConstraintDescription: existing vpc id to be entered
+  SubnetIds:
+    Description: Minimum two subnets for resources to be creeated
+    Type: List<AWS::EC2::Subnet::Id>
+    ConstraintDescription: valid list of subnet ids (min 2)
+  AmiImageId:
+    Description: AMI Id that is to be used on instances
+    Type: AWS::EC2::Image::Id
+    Default: ami-0cae6d6fe6048ca2c
+    ConstraintDescription: must be a valid AMI Id.
+  KeyPairName:
+    Description: Ec2 keypair for ssh access
+    Type: AWS::EC2::KeyPair::KeyName
+    Default: aman-secure-ec2
+    ConstraintDescription: keypair must be existing onyour aws acc
+
+Resources:
+  StressTestSecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: Enable SSH and HTTP access
+      VpcId: !Ref VpcId
+      SecurityGroupIngress:
+        - IpProtocol: tcp
+          FromPort: 22
+          ToPort: 22
+          CidrIp: 0.0.0.0/0
+        - IpProtocol: tcp
+          FromPort: 80
+          ToPort: 80
+          CidrIp: 0.0.0.0/0
+
+  EC2LaunchTemplate:
+    Type: AWS::EC2::LaunchTemplate
+    Properties:
+      LaunchTemplateName: EC2LaunchTemplate
+      LaunchTemplateData:
+        ImageId: !Ref AmiImageId
+        InstanceType: t3.micro
+        KeyName: !Ref KeyPairName
+        SecurityGroupIds:
+          - !Ref StressTestSecurityGroup
+        UserData: !Base64 |
+          #!/bin/bash
+          yum update -y
+          yum install -y stress
+          yum install -y httpd
+          systemctl start httpd
+          systemctl enable httpd
+
+  AutoScalingGroupASG:
+    Type: AWS::AutoScaling::AutoScalingGroup
+    Properties:
+      VPCZoneIdentifier: !Ref SubnetIds
+      LaunchTemplate:
+        LaunchTemplateId: !Ref EC2LaunchTemplate
+        Version: !GetAtt EC2LaunchTemplate.LatestVersionNumber
+      MinSize: "1"
+      MaxSize: "3"
+      DesiredCapacity: "1"
+      HealthCheckType: EC2
+      HealthCheckGracePeriod: 120
+      Tags:
+        - Key: Name
+          Value: StressASGInstances
+          PropagateAtLaunch: true
+
+  StressCPUPolicy:
+    Type: AWS::AutoScaling::ScalingPolicy
+    Properties:
+      AutoScalingGroupName: !Ref AutoScalingGroupASG
+      PolicyType: TargetTrackingScaling
+      TargetTrackingConfiguration:
+        PredefinedMetricSpecification:
+          PredefinedMetricType: ASGAverageCPUUtilization
+        TargetValue: 55.0
